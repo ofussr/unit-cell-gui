@@ -36,7 +36,7 @@ class QualityTests(unittest.TestCase):
     def move(self,axis=1,angle=20):self.v.set_orientation(rotation(axis,angle))
     def test_default_trailing_option_and_instance_isolation(self):
         self.assertFalse(DisplayOptions().weighted_blended_oit_when_rotate)
-        old=[getattr(DisplayOptions(),k) for k in DisplayOptions.__dataclass_fields__ if k not in ('weighted_blended_oit_when_rotate','weighted_blended_oit')]
+        old=[getattr(DisplayOptions(),k) for k in DisplayOptions.__dataclass_fields__ if k not in ('weighted_blended_oit_when_rotate','weighted_blended_oit') and not DisplayOptions.__dataclass_fields__[k].kw_only]
         self.assertFalse(DisplayOptions(*old).weighted_blended_oit_when_rotate)
         other=UnitCellViewer()
         try:
@@ -121,7 +121,7 @@ class QualityTests(unittest.TestCase):
         options=DisplayOptions(weighted_blended_oit=True)
         self.assertTrue(options.weighted_blended_oit)
         self.assertFalse(options.weighted_blended_oit_when_rotate)
-        old=[getattr(DisplayOptions(),name) for name in DisplayOptions.__dataclass_fields__ if name!='weighted_blended_oit']
+        old=[getattr(DisplayOptions(),name) for name in DisplayOptions.__dataclass_fields__ if name!='weighted_blended_oit' and not DisplayOptions.__dataclass_fields__[name].kw_only]
         self.assertFalse(DisplayOptions(*old).weighted_blended_oit)
         self.v.set_display_options(options,show_polyhedra=True)
         self.assertTrue(self.v._should_use_weighted_oit())

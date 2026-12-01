@@ -2,6 +2,8 @@ mod resources;
 mod render;
 mod frame;
 mod contacts;
+mod hatching;
+mod spatial;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::cmp::Reverse;
@@ -426,6 +428,9 @@ fn sort_packed(
 #[pymodule]
 fn _ucg_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<render::GlSubmission>()?;
+    m.add_class::<hatching::HatchGeometry>()?;
+    m.add_class::<spatial::SpatialIndex>()?;
+    m.add_function(wrap_pyfunction!(hatching::hatch_divisions, m)?)?;
     m.add_class::<resources::GlResources>()?;
     m.add_class::<frame::GlFrame>()?;
     m.add_class::<frame::GlIndexedBlend>()?;

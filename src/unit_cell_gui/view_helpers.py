@@ -12,11 +12,6 @@ from collections import deque
 import numpy as np
 from PySide6.QtCore import QPointF
 
-from .hatching import (
-    face_hatch_segments,
-    propagated_hatch_directions,
-    quadrilateral_hatch_line_count,
-)
 from .models import Polyhedron
 
 def _qpoint_array(point: QPointF) -> np.ndarray:
@@ -252,6 +247,34 @@ def _polyhedron_hatches(
     divisions: int,
     project_point,
 ) -> dict[int, list[tuple[QPointF, QPointF]]]:
+    from . import _native_hatching
+
+    if _native_hatching.HatchGeometry is not None and visible_faces:
+        geometry = _native_hatching.geometry(polyhedron, vertices_camera, visible_faces, normals)
+        if _is_octahedron(polyhedron):
+            strokes = dict(geometry.octahedral_screen_strokes(
+                _native_hatching.projected_points(projected), divisions,
+            ))
+            return {i: [(QPointF(*a), QPointF(*b)) for a, b in strokes.get(i, ())]
+                    for i in visible_faces}
+        strokes = dict(geometry.segments(divisions))
+        return {i: [(project_point(a), project_point(b)) for a, b in strokes.get(i, ())]
+                for i in visible_faces}
+
+    return _polyhedron_hatches_reference(
+        polyhedron, vertices_camera, projected, visible_faces, normals, divisions, project_point,
+    )
+
+
+def _polyhedron_hatches_reference(
+    polyhedron: Polyhedron,
+    vertices_camera: np.ndarray,
+    projected: list[QPointF],
+    visible_faces: list[int],
+    normals: dict[int, np.ndarray],
+    divisions: int,
+    project_point,
+) -> dict[int, list[tuple[QPointF, QPointF]]]:
     result = {face_index: [] for face_index in visible_faces}
     if not visible_faces:
         return result
@@ -260,24 +283,11 @@ def _polyhedron_hatches(
     face_mode = float(normals[anchor][2]) >= 0.999
     octahedron = _is_octahedron(polyhedron)
 
-    if not octahedron:
-        blank = {anchor} if face_mode else set()
-        directions = propagated_hatch_directions(
-            polyhedron.faces, vertices_camera, visible_faces, blank
-        )
-        for face_index, direction in directions.items():
-            face = polyhedron.faces[face_index]
-            count = (
-                quadrilateral_hatch_line_count(divisions)
-                if len(face) == 4 else divisions
-            )
-            result[face_index] = [
-                (project_point(first), project_point(second))
-                for first, second in face_hatch_segments(
-                    vertices_camera[list(face)], direction, count
-                )
-            ]
-        return result
+    from ._face_hatching import enabled, face_segments
+    if enabled(polyhedron):
+        segments = face_segments(polyhedron, vertices_camera, visible_faces, normals, divisions)
+        return {i: [(project_point(a), project_point(b)) for a,b in segments.get(i,())]
+                for i in visible_faces}
 
     if octahedron and face_mode:
         blank, families, references = _octahedron_face_families(

@@ -1,0 +1,6 @@
+Local experimental 0.3.1a4, based on a3.
+- One global nearest vertex is selected from the entire polyhedron, in camera coordinates. Initial triangles are interpolated directly from it; initial quadrilaterals and pentagons use that same apex.
+- Preserve the original separate frontal-face and octahedron modes. Dependent face and edge weighting rules unchanged.
+- For a pathologically small seed triangle, retain its strokes and diagonal and bound the remainder pitch to at most 4095 additional strokes.
+- Regression includes reconstructed Ta3–O geometry from the supplied CIF and screenshot, not the exact original scene. The screenshot defect was NOT reproduced on the isolated a3 polyhedron. The new build is a test of the enforced global-vertex invariant, not a confirmed fix of that exact screenshot.
+- All ten targeted tests passed under Linux software OpenGL; complete suite was interrupted by a time limit. No Windows validation.

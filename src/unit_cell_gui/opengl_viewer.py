@@ -107,6 +107,7 @@ from PySide6.QtWidgets import QSizePolicy, QMenu
 
 from .gl_geometry import indexed_cylinder_mesh, indexed_sphere_mesh, line_vertices, polygon_triangles
 from .hatching import hatch_division_count
+from ._native_hatching import hatch_divisions
 from ._native_resources import ResourceGL
 from ._frame_uniforms import FrameParameters, create_program as _create_ubo_program, frame_scope
 from ._analytic_atoms import shader_sources as _atom_shader_sources
@@ -115,7 +116,7 @@ from .models import DisplayOptions, Scene, StyleOverrides
 from ._scene_updates import SceneView, prepare, same_polyhedron
 from ._transparency_sort import back_to_front, prepare_primitives, material_keys
 from .qt_config import configure_qt_opengl, preferred_surface_format
-from .view_helpers import _polyhedron_hatches, screen_drag_orientation
+from .view_helpers import _polyhedron_hatches, _polyhedron_hatches_reference, screen_drag_orientation
 from ._numeric import (GPU_MAX, gpu_values, atom_radius, orientation_matrix,
                        scene_extent, camera_extent, fractions)
 from ._contacts import (ContactAtoms, contact_faces, CIRCLE_COS, CIRCLE_SIN,
@@ -149,6 +150,7 @@ _BOND_INSTANCE_FLOATS = 16
 # Texture-buffer records use whole RGBA texels; positions have unused W.
 _TRIANGLE_INSTANCE_FLOATS = 16
 _SEGMENT_INSTANCE_FLOATS = 12
+_FACE_EDGE_INSTANCE_FLOATS = 20
 _OUTLINE_SEGMENTS = 64
 _OUTLINE_INSTANCE_FLOATS = 9
 _OUTLINE_INSTANCE_STRIDE = _OUTLINE_INSTANCE_FLOATS * 4
@@ -397,16 +399,19 @@ void main() {
 _EDGE_VERTEX_SHADER = """
 #version 330 core
 layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec4 a_colour;
 
 uniform mat4 u_projection;
 uniform mat3 u_orientation;
 
 out vec4 v_colour;
+out vec3 v_face_normal;
 uniform float u_opacity;
 
 void main() {
     vec3 camera_position = u_orientation * a_position;
+    v_face_normal = u_orientation * a_normal;
     v_colour = a_colour;
     v_colour.a *= u_opacity;
     gl_Position = u_projection * vec4(camera_position, 1.0);
@@ -551,6 +556,67 @@ void main() {
 }
 """
 
+
+
+# Expand ink in its own face plane, preserving the original depth bias.
+_HATCH_GEOMETRY_SHADER = _EDGE_GEOMETRY_SHADER.replace(
+    'in vec4 v_colour[];',
+    'in vec4 v_colour[];\nin vec3 v_face_normal[];\nuniform mat4 u_projection;\nuniform int u_hatch_style;'
+).replace('shifted.z += u_depth_bias * clip.w;', """vec3 n = v_face_normal[0];
+    if (u_hatch_style != 0 && abs(n.z) > 1e-8) {
+        vec2 dc = ndc_offset / vec2(u_projection[0][0], u_projection[1][1]);
+        shifted.z -= dot(n.xy, dc) / n.z * u_projection[2][2] * clip.w;
+    }
+    shifted.z += u_depth_bias * clip.w;""")
+_HATCH_FRAGMENT_SHADER = _EDGE_FRAGMENT_SHADER.replace(
+    'out vec4 frag_colour;', 'out vec4 frag_colour;\nuniform int u_hatch_style;'
+).replace('    if (coverage <= 0.0)', """    if (u_hatch_style == 2) {
+        float footprint = max(fwidth(g_line_position.y), 1.0);
+        float y = g_line_position.y;
+        float transverse = clamp((min(y+0.5*footprint,g_half_width)
+            -max(y-0.5*footprint,-g_half_width))/footprint,0.0,1.0);
+        float end_coverage = 1.0 - smoothstep(0.0, 1.25, max(outside_x,0.0));
+        coverage = transverse * end_coverage;
+    }
+    if (coverage <= 0.0)""")
+
+# Face edges carry adjacent outward normals in resident records.
+_SEGMENT_VERTEX_SHADER = _PRIMITIVE_VERTEX_SHADER.replace(
+    'out vec3 v_normal;', 'out vec3 v_normal;\nflat out vec3 v_adj0;\nflat out vec3 v_adj1;'
+).replace('    v_normal = vec3(0.0);', """    v_normal = vec3(0.0);
+    v_adj0 = vec3(0.0); v_adj1 = vec3(0.0);
+    if (u_record_texels == 5) {
+        v_adj0 = u_orientation * texelFetch(u_records, base+2).xyz;
+        v_adj1 = u_orientation * texelFetch(u_records, base+3).xyz;
+    }""")
+_SEGMENT_GEOMETRY_SHADER = _EDGE_GEOMETRY_SHADER.replace(
+    'max_vertices = 4', 'max_vertices = 8'
+).replace('in vec4 v_colour[];',
+    'in vec4 v_colour[];\nflat in vec3 v_adj0[];\nflat in vec3 v_adj1[];\nuniform mat4 u_projection;'
+).replace('shifted.z += u_depth_bias * clip.w;', """vec2 dc = ndc_offset / vec2(u_projection[0][0],u_projection[1][1]);
+    vec3 n0=v_adj0[0], n1=v_adj1[0];
+    float d=0.0;
+    bool f0=n0.z>1e-6, f1=n1.z>1e-6;
+    if (f0) d=-dot(n0.xy,dc)/n0.z;
+    if (f1) { float d1=-dot(n1.xy,dc)/n1.z; d=f0?min(d,d1):d1; }
+    shifted.z += d*u_projection[2][2]*clip.w;
+    shifted.z += u_depth_bias * clip.w;""")
+# The minimum of the two front planes is affine on each side of the edge.
+_segment_start = _SEGMENT_GEOMETRY_SHADER.index('    emit_edge_vertex(\n        p0, start + side_ndc')
+_segment_end = _SEGMENT_GEOMETRY_SHADER.index('    EndPrimitive();', _segment_start)+len('    EndPrimitive();')
+_SEGMENT_GEOMETRY_SHADER = _SEGMENT_GEOMETRY_SHADER[:_segment_start] + """
+    if (v_adj0[0].z>1e-6 || v_adj1[0].z>1e-6) {
+        for(int part=0;part<2;part++) {
+            float a=float(part-1), b=float(part);
+            emit_edge_vertex(p0,start+a*side_ndc,v_colour[0],vec2(-outer_end_extension,a*outer_half_width),length_pixels,half_width);
+            emit_edge_vertex(p0,start+b*side_ndc,v_colour[0],vec2(-outer_end_extension,b*outer_half_width),length_pixels,half_width);
+            emit_edge_vertex(p1,finish+a*side_ndc,v_colour[1],vec2(length_pixels+outer_end_extension,a*outer_half_width),length_pixels,half_width);
+            emit_edge_vertex(p1,finish+b*side_ndc,v_colour[1],vec2(length_pixels+outer_end_extension,b*outer_half_width),length_pixels,half_width);
+            EndPrimitive();
+        }
+        return;
+    }
+""" + _SEGMENT_GEOMETRY_SHADER[_segment_start:]
 
 
 def _compile_shader(kind: int, source: str) -> int:
@@ -709,6 +775,9 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
         self.hatching = True
         self.hatch_density = 22
         self.hatch_grip = 50
+        self.hatch_antialiasing = "classic"
+        self.hatch_width_px = 0.75
+        self.polyhedron_edge_width_px = 1.575
         self.atom_scale = 1.0
         self.rotation_enabled = True
         self.transparency_supersampling = 1
@@ -834,6 +903,9 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
         self._hatch_draw_indices: tuple[int, ...] = ()
         self._hatch_buffers_need_clear = False
         self._hatch_count = 0
+        self._hatch_reference_mode = os.environ.get(
+            "UNIT_CELL_GUI_HATCH_BACKEND", "glsl"
+        ).lower() == "python"
         self._hatch_gpu_program = 0
         self._hatch_gpu_uniforms = {}
         self.hatch_gpu_error = None
@@ -1676,15 +1748,15 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
             self._atom_program = self._create_frame_program(_ATOM_VERTEX_SHADER, _ATOM_FRAGMENT_SHADER)
             self._edge_program = self._create_frame_program(
                 _EDGE_VERTEX_SHADER,
-                _EDGE_FRAGMENT_SHADER,
-                _EDGE_GEOMETRY_SHADER,
+                _HATCH_FRAGMENT_SHADER,
+                _HATCH_GEOMETRY_SHADER,
             )
-            if os.environ.get('UNIT_CELL_GUI_HATCH_BACKEND', 'glsl').lower() != 'python':
+            if not self._hatch_reference_mode:
                 try:
                     self._hatch_gpu_program = self._create_frame_program(
-                        _HATCH_VERTEX_SHADER, _EDGE_FRAGMENT_SHADER, _EDGE_GEOMETRY_SHADER)
+                        _HATCH_VERTEX_SHADER, _HATCH_FRAGMENT_SHADER, _HATCH_GEOMETRY_SHADER)
                     self._hatch_gpu_uniforms = {name: glGetUniformLocation(self._hatch_gpu_program, name)
-                        for name in ('u_projection','u_viewport','u_edge_width','u_depth_bias','u_hatch_records')}
+                        for name in ('u_projection','u_viewport','u_edge_width','u_depth_bias','u_hatch_records','u_hatch_style')}
                 except Exception as exc:
                     self.hatch_gpu_error = str(exc)
                     if self._hatch_gpu_program:
@@ -1701,7 +1773,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
             self._bond_program = self._create_frame_program(_BOND_VERTEX_SHADER, _FRAGMENT_SHADER)
             self._triangle_program = self._create_frame_program(_PRIMITIVE_VERTEX_SHADER, _FRAGMENT_SHADER)
             self._segment_program = self._create_frame_program(
-                _PRIMITIVE_VERTEX_SHADER, _EDGE_FRAGMENT_SHADER, _EDGE_GEOMETRY_SHADER,
+                _SEGMENT_VERTEX_SHADER, _EDGE_FRAGMENT_SHADER, _SEGMENT_GEOMETRY_SHADER,
             )
             uniform_names = ('u_projection', 'u_orientation', 'u_light_dir', 'u_records',
                              'u_first', 'u_record_texels', 'u_use_order', 'u_viewport', 'u_edge_width', 'u_depth_bias', 'u_poly_opacities', 'u_poly_opacities_enabled')
@@ -1738,6 +1810,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
             self._edge_uniform_width = glGetUniformLocation(self._edge_program, "u_edge_width")
             self._edge_uniform_depth_bias = glGetUniformLocation(self._edge_program, "u_depth_bias")
             self._edge_uniform_opacity = glGetUniformLocation(self._edge_program, "u_opacity")
+            self._edge_uniform_hatch_style = glGetUniformLocation(self._edge_program, "u_hatch_style")
             if os.environ.get('UNIT_CELL_GUI_RENDER_BACKEND', 'rust').lower() != 'python':
                 try:
                     from ._native_render import create_submission
@@ -1882,7 +1955,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
             atom_empty = np.empty((0, _ATOM_INSTANCE_FLOATS), dtype=np.float32)
             return (atom_empty, np.empty((0, _TRIANGLE_INSTANCE_FLOATS), np.float32), empty,
                     np.empty((0, _TRIANGLE_INSTANCE_FLOATS), np.float32), [],
-                    np.empty((0, _SEGMENT_INSTANCE_FLOATS), np.float32), [], [])
+                    np.empty((0, _FACE_EDGE_INSTANCE_FLOATS), np.float32), [], [])
 
         opaque_blocks: list[np.ndarray] = []
         opaque_ranges: list[_PolyhedronRange] = []
@@ -1976,7 +2049,13 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
                         alpha=1.0 if self.engraving else alpha,
                     )
                     edge_block[:,3] = poly_index + 1
-                    face_edge_blocks.append(edge_block)
+                    edge_record = np.zeros((1, _FACE_EDGE_INSTANCE_FLOATS), np.float32)
+                    edge_record[:, :8] = edge_block[:, :8]
+                    edge_record[:, 16:20] = edge_block[:, 8:12]
+                    if self.engraving:
+                        for k, normal in enumerate(adjacent_normals[:2]):
+                            edge_record[0, 8+4*k:11+4*k] = normal
+                    face_edge_blocks.append(edge_record)
                     midpoint = 0.5 * (first_point + second_point)
                     face_edge_ranges.append(_PolyhedronRange(
                         polyhedron.site_key, transparent_edge_offset, edge_block.shape[0], midpoint, poly_index,
@@ -1990,7 +2069,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
             _combine_blocks(cell_blocks),
             self._combine_instances(face_blocks, _TRIANGLE_INSTANCE_FLOATS),
             face_ranges,
-            self._combine_instances(face_edge_blocks, _SEGMENT_INSTANCE_FLOATS),
+            self._combine_instances(face_edge_blocks, _FACE_EDGE_INSTANCE_FLOATS),
             face_edge_ranges,
             opaque_ranges,
         )
@@ -2008,6 +2087,9 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
         if not selected:
             return []
         depths = [depth for _index, depth in selected]
+        if hatch_divisions is not None and not self._hatch_reference_mode:
+            counts = hatch_divisions(depths, self.hatch_density, self.hatch_grip)
+            return [(index, int(count)) for (index, _), count in zip(selected, counts)]
         minimum, maximum = min(depths), max(depths)
         extent = maximum - minimum
         return [
@@ -2070,7 +2152,8 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
                 visible_faces.append(face_index)
         if not visible_faces:
             return np.empty((0, _VERTEX_FLOATS), dtype=np.float32)
-        hatches = _polyhedron_hatches(
+        build_hatches = _polyhedron_hatches_reference if self._hatch_reference_mode else _polyhedron_hatches
+        hatches = build_hatches(
             polyhedron,
             vertices_camera,
             projected,
@@ -2097,7 +2180,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
                 second_world = inverse_orientation @ (second_camera + hatch_offset)
                 positions, vertex_normals = line_vertices(first_world, second_world)
                 edge_segments.append(positions)
-                edge_normals.append(vertex_normals)
+                edge_normals.append(np.tile(inverse_orientation @ plane_normal, (len(positions), 1)))
             if edge_segments:
                 hatch_blocks.append(
                     _vertex_block(
@@ -2678,10 +2761,10 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
         glUniform3f(self._atom_uniform_light, -0.35, 0.45, 0.82)
         glUniform1f(self._atom_uniform_engraving, 1.0 if self.engraving else 0.0)
 
-    def _set_edge_uniforms(self, *, width_px: float = 1.575, depth_bias: float = 1.0e-5) -> None:
+    def _set_edge_uniforms(self, *, width_px: float = 1.575, depth_bias: float = 1.0e-5, hatch_style: int = 0) -> None:
         if self._frame_parameters is not None:
             ratio = max(1., float(self.devicePixelRatioF()))
-            self._frame_parameters.native.uniforms(self._edge_program, [],
+            self._frame_parameters.native.uniforms(self._edge_program, [(self._edge_uniform_hatch_style, hatch_style)],
                 [(self._edge_uniform_width, width_px * ratio),
                  (self._edge_uniform_depth_bias, depth_bias), (self._edge_uniform_opacity, 1.)])
             return
@@ -2701,6 +2784,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
         glUniform1f(self._edge_uniform_width, float(width_px) * device_ratio)
         glUniform1f(self._edge_uniform_depth_bias, float(depth_bias))
         glUniform1f(self._edge_uniform_opacity, 1.0)
+        glUniform1i(self._edge_uniform_hatch_style, hatch_style)
 
     def _set_instance_uniforms(self, program: int, record_texels: int = 0,
                                *, width_px: float = 1.575, depth_bias: float = 1e-5) -> None:
@@ -2937,7 +3021,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
         # Set each program's camera/material uniforms once, then interleave
         # resident face and edge ranges in a single global visibility order.
         self._set_instance_uniforms(self._triangle_program,4)
-        self._set_instance_uniforms(self._segment_program,3,width_px=1.575,depth_bias=1e-5)
+        self._set_instance_uniforms(self._segment_program,5,width_px=self.polyhedron_edge_width_px,depth_bias=1e-5)
         self._blend_pass(True)
         try:
             submission = self._native_submission()
@@ -2972,7 +3056,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
                          key=lambda item: float((orientation @ item.center)[2]))
         if not ordered:
             return
-        self._set_instance_uniforms(self._segment_program, 3, width_px=1.575, depth_bias=1e-5)
+        self._set_instance_uniforms(self._segment_program, 5, width_px=self.polyhedron_edge_width_px, depth_bias=1e-5)
         self._blend_pass(True)
         first = 0
         while first < len(ordered):
@@ -2985,19 +3069,23 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
             first = finish
         glBindVertexArray(0); self._blend_pass(False)
 
+    def _hatch_style(self):
+        return 2 if self.hatch_antialiasing == "coverage" else 1
+
     def _set_hatch_gpu_uniforms(self):
         u = self._hatch_gpu_uniforms
         if self._frame_parameters is not None:
             ratio = max(1.,float(self.devicePixelRatioF()))
             self._frame_parameters.native.uniforms(self._hatch_gpu_program,
-                [(u['u_hatch_records'],0)], [(u['u_edge_width'],.75*ratio),(u['u_depth_bias'],1.5e-5)])
+                [(u['u_hatch_records'],0),(u['u_hatch_style'],self._hatch_style())], [(u['u_edge_width'],self.hatch_width_px*ratio),(u['u_depth_bias'],1.5e-5)])
             glActiveTexture(GL_TEXTURE0)
             return
         glUseProgram(self._hatch_gpu_program)
         glUniformMatrix4fv(u['u_projection'],1,GL_TRUE,self._projection_matrix())
         ratio = max(1.,float(self.devicePixelRatioF()))
         glUniform2f(u['u_viewport'], *self._framebuffer_size())
-        glUniform1f(u['u_edge_width'],.75*ratio)
+        glUniform1f(u['u_edge_width'],self.hatch_width_px*ratio)
+        glUniform1i(u['u_hatch_style'],self._hatch_style())
         glUniform1f(u['u_depth_bias'],1.5e-5)
         glUniform1i(u['u_hatch_records'],0)
         glActiveTexture(GL_TEXTURE0)
@@ -3020,7 +3108,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
                             self._native_draw_calls += submission.draw_arrays_batch(records)
                             records = []
                         if mode == 'glsl': self._set_hatch_gpu_uniforms()
-                        else: self._set_edge_uniforms(width_px=.75,depth_bias=1.5e-5)
+                        else: self._set_edge_uniforms(width_px=self.hatch_width_px,depth_bias=1.5e-5,hatch_style=self._hatch_style())
                         bound = mode
                     records.append((buffer.vao,buffer.texture,int(GL_LINES),0,
                         2*buffer.max_lines if buffer.texture else buffer.count,
@@ -3040,7 +3128,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
                     glDrawArraysInstanced(GL_LINES,0,2*buffer.max_lines,buffer.faces)
                 else:
                     if bound != 'python':
-                        self._set_edge_uniforms(width_px=.75,depth_bias=1.5e-5)
+                        self._set_edge_uniforms(width_px=self.hatch_width_px,depth_bias=1.5e-5,hatch_style=self._hatch_style())
                         bound = 'python'
                     glBindVertexArray(buffer.vao)
                     glDrawArrays(GL_LINES,0,buffer.count)
@@ -3345,7 +3433,7 @@ class OpenGLUnitCellViewer(QOpenGLWidget):
     def _draw_weighted_ranges(self, ranges, edge, program):
         if not ranges:
             return
-        self._set_instance_uniforms(program, 3 if edge else 4)
+        self._set_instance_uniforms(program, 5 if edge else 4, width_px=self.polyhedron_edge_width_px)
         submission = self._native_submission()
         if submission is not None:
             self._submit_native_ranges(submission, ((edge, item.buffer_key or ('_face_edge' if edge else '_face'),

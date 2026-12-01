@@ -152,8 +152,18 @@ class DisplayOptions:
     transparency_supersampling: int = 1
     weighted_blended_oit_when_rotate: bool = False
     weighted_blended_oit: bool = False
+    hatch_antialiasing: str = field(default="classic", kw_only=True)
+    hatch_width_px: float = field(default=0.75, kw_only=True)
+    polyhedron_edge_width_px: float = field(default=1.575, kw_only=True)
 
     def __post_init__(self) -> None:
+        if self.hatch_antialiasing not in ("classic", "coverage"):
+            raise ValueError("hatch_antialiasing must be classic or coverage.")
+        for name in ("hatch_width_px", "polyhedron_edge_width_px"):
+            value = float(getattr(self, name))
+            if not np.isfinite(value) or not 0 < value <= GPU_MAX:
+                raise ValueError(f"{name} must be positive, finite and float32-representable.")
+            object.__setattr__(self, name, value)
         density = int(self.hatch_density)
         grip = int(self.hatch_grip)
         scale = float(self.atom_scale)

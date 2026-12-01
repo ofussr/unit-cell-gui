@@ -2,6 +2,11 @@
 from dataclasses import dataclass
 import numpy as np
 
+try:
+    from ._ucg_native import SpatialIndex
+except ImportError:
+    SpatialIndex = None
+
 
 @dataclass
 class _Node:
@@ -13,7 +18,7 @@ class _Node:
     parent: object = None
 
 
-class BoundsIndex:
+class _PythonBoundsIndex:
     def __init__(self, low, high):
         self.low = np.asarray(low, dtype=float).reshape(-1, 3).copy()
         self.high = np.asarray(high, dtype=float).reshape(-1, 3).copy()
@@ -93,3 +98,36 @@ class BoundsIndex:
                 valid &= np.all(self.low[ids] <= high, axis=1) & np.all(self.high[ids] >= low, axis=1)
                 result.extend(ids[valid].tolist())
         return np.asarray(sorted(result), dtype=int)
+
+
+class _NativeBoundsIndex:
+    def __init__(self, low, high):
+        low = np.asarray(low, dtype="<f8").reshape(-1, 3)
+        high = np.asarray(high, dtype="<f8").reshape(-1, 3)
+        self._index = SpatialIndex(low.tobytes(), high.tobytes())
+
+    @property
+    def last_visited(self):
+        return self._index.last_visited
+
+    def update(self, ids, low, high):
+        ids = np.asarray(list(ids), dtype="<i8")
+        if not len(ids):
+            return
+        shape = (len(ids), 3)
+        low = _packed_bounds(low, shape)
+        high = _packed_bounds(high, shape)
+        self._index.update(ids.tobytes(), low, high)
+
+    def query(self, low, high):
+        return np.asarray(self._index.query(tuple(low), tuple(high)), dtype=int)
+
+
+def _packed_bounds(values, shape):
+    values = np.asarray(values, dtype="<f8")
+    if values.shape != shape:
+        values = np.broadcast_to(values, shape)
+    return values.tobytes()
+
+
+BoundsIndex = _NativeBoundsIndex if SpatialIndex is not None else _PythonBoundsIndex

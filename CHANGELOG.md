@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1
+
+Changes since the published 0.3.0 release.
+
+- Improve hatch continuity on non-octahedral polyhedra by merging nearly
+  coincident vertices for hatch calculations and matching stroke crossings
+  along shared edges. Preserve the underlying polyhedron geometry.
+- Correct the depth of widened hatch strokes and polyhedron edges in engraving
+  mode. Add independent line widths and two hatch antialiasing modes.
+- Move hatch planning and GPU data packing to Rust. Move the spatial index
+  used for atom contacts and partial scene updates to Rust.
+- Let the local build helper find the wheel using the version in
+  `pyproject.toml`.
+
+See [RELEASE_NOTES_0.3.1.md](RELEASE_NOTES_0.3.1.md) for the full release notes.
+
 ## 0.3.0
 
 Changes since the published 0.2.5 release.

@@ -27,23 +27,6 @@ calculations belong to the host application.
   </tr>
 </table>
 
-## What is new in 0.3.0
-
-Compared with 0.2.5, the renderer uses a bundled **Rust/PyO3 native extension**
-for exact transparency sorting, analytical atom/face contacts, batched OpenGL
-commands and GPU resource management. GLSL generates hatch lines and analytical
-sphere surfaces, using two triangles instead of 720 per sphere surface when
-supported. Common frame parameters are shared via a uniform buffer. Weighted
-blended OIT can process transparent geometry once instead of twice on compatible
-drivers.
-
-The public Python API and scene models are unchanged. PySide6 owns the widget
-and context; a private Qt-resolved binding handles remaining individual GL calls.
-PyOpenGL is no longer a runtime dependency. Corrected alpha blending and
-fractional-DPI sizing improve cross-platform rendering consistency.
-
-See the [changelog](CHANGELOG.md) for the full comparison with 0.2.5.
-
 ## Installation
 
 ```bash
@@ -129,6 +112,24 @@ viewer.set_style_overrides(StyleOverrides(
     atom_component_colours={"Si:Si1": "#55aadd"},
 ))
 ```
+
+Engraving ink can be adjusted live by the embedding application:
+
+```python
+viewer.set_display_options(
+    hatch_antialiasing="classic",  # or "coverage"
+    hatch_width_px=0.75,
+    polyhedron_edge_width_px=1.575,
+)
+```
+
+Both antialiasing modes retain constant logical-pixel widths when zooming.
+The default `classic` retains the historical smooth feather; `coverage`
+uses an estimate of pixel coverage for the hatch stroke. The antialiasing
+selector applies to hatch strokes, not atoms, bonds or polyhedron edges.
+These settings do not rebuild hatch geometry or change density/GRIP.
+In engraving mode, depth of expanded ink follows the face plane (hatches)
+or adjacent face planes (polyhedron edges).
 
 Display options control atoms, external atoms, bonds, the unit cell, basis
 vectors, polyhedra, atom scale and engraving/hatching settings. `StyleOverrides`
@@ -260,6 +261,9 @@ an environment variable before starting the host application:
 
 These are diagnostic controls, not new public scene API. `dual` forces two
 transparent geometry passes. Selecting Python paths does not require PyOpenGL.
+Hatch planning uses Rust for the GLSL renderer and its automatic CPU drawing
+fallback. `UNIT_CELL_GUI_HATCH_BACKEND=python` selects the independent Python
+reference and CPU drawing for comparison.
 
 ## Building and testing
 
@@ -294,7 +298,7 @@ synchronized crystallographic views.
 
 ## How to cite
 
-If you use `unit-cell-gui` in academic work, please cite the existing Zenodo record for version 0.2.5 until a new version-specific DOI is available:
+The Zenodo project DOI covers all published versions of `unit-cell-gui`.
 
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.22714946-blue.svg)](https://doi.org/10.5281/zenodo.22714946)
 

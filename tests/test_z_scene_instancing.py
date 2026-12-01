@@ -70,7 +70,7 @@ class SceneInstanceDataTests(unittest.TestCase):
         geometry = self.viewer._build_static_geometry()
         records, ranges, edges = geometry[3], geometry[4], geometry[5]
         self.assertEqual(records.shape, (24,16))
-        self.assertEqual(edges.shape, (24,12)) # 12 physical cube edges per polyhedron
+        self.assertEqual(edges.shape, (24,20)) # 12 physical cube edges per polyhedron
         self.assertEqual(len(ranges),12)
         self.assertTrue(all(item.count==2 for item in ranges))
         expanded = np.stack((records[:,:3],records[:,4:7],records[:,8:11]),axis=1).reshape(-1,3)
@@ -131,7 +131,7 @@ class OpenGLSceneInstanceTests(unittest.TestCase):
             self.assertEqual(int(glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING)), self.viewer._bond_ebo)
             for location in range(6):
                 self.assertEqual(np.asarray(glGetVertexAttribiv(location,GL_VERTEX_ATTRIB_ARRAY_DIVISOR)).ravel()[0],0 if location==0 else 1)
-            for name,size in (('_bond_vbo',128),('_face_vbo',24*64),('_face_edge_vbo',24*48),('_engraving_bond_vbo',48)):
+            for name,size in (('_bond_vbo',128),('_face_vbo',24*64),('_face_edge_vbo',24*80),('_engraving_bond_vbo',48)):
                 glBindBuffer(GL_ARRAY_BUFFER,getattr(self.viewer,name))
                 self.assertEqual(int(glGetBufferParameteriv(GL_ARRAY_BUFFER,GL_BUFFER_SIZE)),size)
             glBindVertexArray(0); glBindBuffer(GL_ARRAY_BUFFER,0)

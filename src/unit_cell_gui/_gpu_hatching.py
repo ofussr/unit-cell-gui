@@ -1,10 +1,10 @@
 """Compact view-dependent face plans. The GPU clips and expands each stroke.
 
-No individual stroke endpoints are built by Python. The original implementation
-remains the reference and fallback. All direction/family choices use float64.
+Non-octahedral hatching uses explicit endpoints. Octahedral records retain
+their procedural shader. The Python planner is the diagnostic reference.
 """
 import numpy as np
-from .hatching import propagated_hatch_directions, quadrilateral_hatch_line_count
+from . import _native_hatching
 from .view_helpers import (_is_octahedron, _octahedron_face_families,
     _octahedron_opposite_vertex, _opposite_edge, _line_direction, _qpoint_array)
 
@@ -28,19 +28,8 @@ def face_plans(polyhedron, vertices, projected, visible, normals, divisions):
         plans[i] = ((values-origin)/span, (start-origin)/span, step/span,
                     count, direction/length, tolerance/span, mode)
     if not _is_octahedron(polyhedron):
-        directions = propagated_hatch_directions(polyhedron.faces, vertices, visible,
-                                                  {anchor} if face_mode else ())
-        for i, direction in directions.items():
-            face = polyhedron.faces[i]; pts = vertices[list(face)]
-            across = np.cross(normals[i], direction)
-            length = float(np.linalg.norm(across))
-            if length < 1e-12: continue
-            values = (pts-pts[0]) @ (across/length)
-            tol = max(1e-12, float(np.max(np.linalg.norm(pts-pts[0], axis=1)))*1e-10)
-            count = quadrilateral_hatch_line_count(divisions) if len(face)==4 else divisions
-            step = float(np.ptp(values))/(count+1.)
-            add(i, values, float(values.min())+step, step, count, direction, tol)
-    elif face_mode:
+        raise ValueError('Non-octahedral hatching requires explicit face segments')
+    if face_mode:
         _, families, references = _octahedron_face_families(polyhedron, visible, anchor)
         by_family = {}
         for i, family in families.items(): by_family.setdefault(family, []).append(i)
@@ -72,6 +61,34 @@ def face_plans(polyhedron, vertices, projected, visible, normals, divisions):
 
 
 def pack_plans(polyhedron, vertices, projected, visible, normals, divisions, lift):
+    if not visible:
+        return np.empty((0, 4), dtype=np.float32), 0, 0
+    if _native_hatching.HatchGeometry is not None:
+        geometry = _native_hatching.geometry(polyhedron, vertices, visible, normals)
+        screen = _native_hatching.projected_points(projected) if _is_octahedron(polyhedron) else []
+        data, faces, maximum = geometry.gpu_plan(screen, divisions, lift)
+        return np.frombuffer(data, dtype="<f4").astype(np.float32, copy=False).reshape(-1, 4), faces, maximum
+    return _pack_plans_reference(polyhedron, vertices, projected, visible, normals, divisions, lift)
+
+
+def _pack_plans_reference(polyhedron, vertices, projected, visible, normals, divisions, lift):
+    from ._face_hatching import enabled, face_segments
+    if enabled(polyhedron):
+        # Mode 2: explicitly calculated endpoints for non-octahedral hatching.
+        # All other rendering, including line expansion, remains on the GPU.
+        segments = face_segments(polyhedron, vertices, visible, normals, divisions)
+        items = [(i, s) for i, s in segments.items() if s]
+        headers, payload = [], []
+        start = 3*len(items); maximum = 0
+        for i, strokes in items:
+            pts = np.asarray(strokes).reshape(-1,3) + normals[i]*lift
+            if not np.isfinite(pts).all() or np.max(np.abs(pts)) > 1e30:
+                raise ValueError('hatch coordinates outside GPU range')
+            count=len(strokes)
+            headers.extend([[start,len(pts),count,0],[0,0,2,0],[*normals[i],0]])
+            payload.extend(np.column_stack((pts,np.zeros(len(pts)))).tolist())
+            start+=len(pts);maximum=max(maximum,count)
+        return np.asarray(headers+payload,dtype=np.float32).reshape(-1,4),len(items),maximum
     plans = face_plans(polyhedron, vertices, projected, visible, normals, divisions)
     # Three RGBA texels per face; then one per vertex. Geometry is in camera
     # coordinates, already lifted by the original normal-dependent offset.
@@ -91,6 +108,7 @@ VERTEX_SHADER = '''#version 330 core
 uniform samplerBuffer u_hatch_records;
 uniform mat4 u_projection;
 out vec4 v_colour;
+out vec3 v_face_normal;
 void main() {
     v_colour=vec4(vec3(30.0/255.0),1.0);
     gl_Position=vec4(2.0,2.0,2.0,1.0);
@@ -98,9 +116,19 @@ void main() {
     vec4 meta=texelFetch(u_hatch_records,h);
     vec4 params=texelFetch(u_hatch_records,h+1);
     vec3 dir=texelFetch(u_hatch_records,h+2).xyz;
+    v_face_normal=vec3(0.0);
     int stroke=gl_VertexID/2;
     if (stroke>=int(meta.z)) return;
     int start=int(meta.x), n=int(meta.y);
+    if (params.z == 2.0) {
+        v_face_normal=dir;
+        gl_Position=u_projection*vec4(texelFetch(u_hatch_records,start+gl_VertexID).xyz,1.0);
+        return;
+    }
+    vec3 n0=texelFetch(u_hatch_records,start).xyz;
+    vec3 n1=texelFetch(u_hatch_records,start+1).xyz;
+    vec3 n2=texelFetch(u_hatch_records,start+2).xyz;
+    v_face_normal=normalize(cross(n1-n0,n2-n0));
     float level=meta.w+float(stroke)*params.x;
     float eps=max(params.y, 2.0e-7);
     vec4 p=texelFetch(u_hatch_records,start+n-1);

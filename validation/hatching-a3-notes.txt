@@ -1,0 +1,11 @@
+Local experimental release 0.3.1a3, based on the 0.3.0 source archive (not a1/a2).
+- Unchanged density/GRIP, source triangle rules, frontal-face and octahedron rules.
+- Initial quad/pentagon: triangle at the nearest vertex, N strokes, diagonal as a stroke, remainder inherits its spacing. Pentagon strokes rotate about their own centers toward the opposite edge.
+- Dependent faces: inherit orientation/spacing from visible processed neighbors. Triangles select a real base side and preserve edge intersections with weighted mismatch (projected edge length / 3D length). No global relaxation of existing seed faces.
+- Dependent polygon with no edge crossings inherits the parent's spacing from that edge. Other dependent polygons keep incoming crossing positions and extrapolate the median step.
+- CPU geometry and explicit endpoint GPU mode share the same implementation. The original procedural GLSL clipping remains in use for octahedra and legacy mode; explicit stroke geometry may cost more CPU time and upload bandwidth.
+- UNIT_CELL_GUI_PENTAGON_HATCHING=legacy selects the 0.3.0 algorithm at process startup; experimental is default.
+- The nearest-edge initialization mode is intentionally not included: this alpha tests the agreed current prototype, not the a2 rewrite.
+- Limits: not a guarantee of matching all edges or constant local perpendicular spacing when stroke directions vary. Degenerate faces or excessive stroke count may use legacy construction. Only already processed visible neighbors constrain a dependent face. Three control rotations reconstructed from prior images, not original camera state.
+- 196 previous tests and 8 additional tests, including actual Qt/OpenGL CPU vs GPU rendering. Linux software OpenGL; Windows/macOS not verified.
+- Additional exploratory check: 128 rotations of K2O13; 11,796 segments, no nonfinite endpoints, all triangular strokes parallel to a real side, no interior crossing between pentagon strokes. Not a global proof.

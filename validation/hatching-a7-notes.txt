@@ -1,0 +1,1 @@
+0.3.1a7: non-octahedral CPU/GPU rendering always uses face_segments. Former UNIT_CELL_GUI_PENTAGON_HATCHING switch is ignored. The procedural octahedron path, a6 geometry, internal dependent-face fallbacks, and CPU rendering fallback remain unchanged. No publication.

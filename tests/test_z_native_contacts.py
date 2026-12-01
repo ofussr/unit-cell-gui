@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 from unit_cell_gui._contacts import ContactFace, native_positions, CIRCLE_COS, CIRCLE_SIN
-from unit_cell_gui._ucg_native import contact_arcs
-from unit_cell_gui._spatial import BoundsIndex
+from unit_cell_gui._ucg_native import SpatialIndex, contact_arcs
+from unit_cell_gui._spatial import BoundsIndex, _PythonBoundsIndex
 
 
 def frame(poly):
@@ -74,6 +74,7 @@ def test_translated_plane_and_nonzero_signed_distance():
 def test_bvh_batch_refits_match_fresh_index_and_exhaustive():
     rng=np.random.default_rng(824);low=rng.uniform(-10,10,(173,3));high=low+1
     index=BoundsIndex(low,high)
+    assert isinstance(index._index, SpatialIndex)
     for _ in range(12):
         ids=rng.choice(len(low),size=53,replace=False);low[ids]=rng.uniform(-20,20,(len(ids),3));high[ids]=low[ids]+rng.uniform(0,3,(len(ids),3));low[ids[:3]]=np.inf;high[ids[:3]]=-np.inf
         index.update(ids,low[ids],high[ids]);fresh=BoundsIndex(low,high)
@@ -82,3 +83,22 @@ def test_bvh_batch_refits_match_fresh_index_and_exhaustive():
             expected=np.flatnonzero(np.all(low<=high,axis=1)&np.all(low<=b,axis=1)&np.all(high>=a,axis=1))
             np.testing.assert_array_equal(index.query(a,b),expected)
             np.testing.assert_array_equal(index.query(a,b),fresh.query(a,b))
+
+
+def test_native_index_matches_reference_at_boundaries_and_after_visibility_changes():
+    low = np.zeros((35, 3))
+    high = np.ones_like(low)
+    low[30], high[30] = np.inf, -np.inf
+    low[31, 0] = np.nan
+    indexes = (BoundsIndex(low, high), _PythonBoundsIndex(low, high))
+    for index in indexes:
+        expected = np.delete(np.arange(35), [30, 31])
+        np.testing.assert_array_equal(index.query([1, 1, 1], [1, 1, 1]), expected)
+        index.update([30, 31], [1, 1, 1], [2, 2, 2])
+        index.update([0], [np.inf] * 3, [-np.inf] * 3)
+        np.testing.assert_array_equal(index.query([1, 1, 1], [1, 1, 1]), np.arange(1, 35))
+        np.testing.assert_array_equal(index.query([2, 2, 2], [2, 2, 2]), [30, 31])
+
+    with pytest.raises(IndexError):
+        indexes[0].update([30, 35], [5, 5, 5], [6, 6, 6])
+    np.testing.assert_array_equal(indexes[0].query([2, 2, 2], [2, 2, 2]), [30, 31])

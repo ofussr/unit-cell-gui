@@ -1,6 +1,6 @@
-"""Build local release 0.3.0; no download or repository modification."""
+"""Build the local release; no download or repository modification."""
 from pathlib import Path
-import argparse, os, shutil, subprocess, sys, tempfile, zipfile
+import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile
 ROOT=Path(__file__).resolve().parent
 
 def msvc_environment():
@@ -39,8 +39,10 @@ def main():
     cmd=[sys.executable,'-m','maturin','build','--release','--offline','--locked','--interpreter',sys.executable,'--out',str(out)]
     if sys.platform.startswith('linux'):cmd+=['--compatibility','linux']
     subprocess.run(cmd,cwd=ROOT,check=True)
-    wheels=list(out.glob('unit_cell_gui-0.3.0-*.whl'))
-    if len(wheels)!=1:raise RuntimeError('Expected exactly one 0.3.0 wheel in '+str(out))
+    project = (ROOT / 'pyproject.toml').read_text(encoding='utf-8').split('[project]', 1)[1].split('\n[', 1)[0]
+    version = re.search(r'^version\s*=\s*"([^"\n]+)"', project, re.MULTILINE).group(1)
+    wheels=list(out.glob(f'unit_cell_gui-{version}-*.whl'))
+    if len(wheels)!=1:raise RuntimeError(f'Expected exactly one {version} wheel in '+str(out))
     wheel=wheels[0]
     if args.verify:
         with tempfile.TemporaryDirectory(prefix='ucg-release-') as name:

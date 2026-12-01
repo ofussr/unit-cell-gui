@@ -1,0 +1,7 @@
+0.3.1a8 (local test release, not published)
+- Normalize hatch-only vertices before determining the nearest vertex and shared-edge topology. Complete-link distance < 0.01 angstrom; use mean position; keep original mesh and original face IDs for render lift.
+- Preserve the a7 initial propagation and all seed faces. Reconsider all three sides of dependent triangles against processed neighbours in a final local pass; prefer a side permitting both marked edges to be crossed when possible. Only accept a lower weighted edge loss.
+- Regression fixture contains only geometry and hatch density captured from 16 real K2 polyhedra in XRD Combine. No machine paths or environment data.
+- Original 15 vertices -> 13 for hatch calculations; all 16 visible near hexagons become pentagons and have their N-stroke virtual triangle and diagonal. Maximum strokes on any face in captured view: 46 (N 8--17).
+- K2 #35: 19 strokes, exact match to the 19-mark neighbour, 19 crossings on the 12-mark neighbour.
+- Full suite 215 passed; subsequently added real-OpenGL test for the captured #35 geometry, all four a8 tests passed separately. Linux software OpenGL; existing native binary from unchanged Rust source used for tests. Windows build not run here.
