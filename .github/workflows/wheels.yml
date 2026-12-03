@@ -14,10 +14,20 @@ jobs:
             target: x86_64
             manylinux: '2_28'
             interpreter: python3.13
+          # Use a recent ARM host for the Qt import check. The wheel itself
+          # is built inside the manylinux 2.28 container.
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: '2_28'
+            interpreter: python3.13
           - os: windows-2022
             target: x86_64
             manylinux: auto
             interpreter: python
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            manylinux: auto
+            python-architecture: arm64
           - os: macos-15-intel
             target: x86_64
             manylinux: auto
@@ -30,13 +40,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        id: cpython
         with:
           python-version: '3.13'
+          architecture: ${{ matrix.python-architecture }}
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          args: --release --locked --out dist -i ${{ matrix.interpreter }}
+          args: --release --locked --out dist -i "${{ matrix.interpreter || steps.cpython.outputs.python-path }}"
       - name: Check metadata and import installed wheel
         shell: bash
         run: |
