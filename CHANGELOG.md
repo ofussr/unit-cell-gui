@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.2
+
+- Export the current colour or engraving view to editable SVG with
+  `viewer.save_svg(path)`. Engravings use a transparent canvas and solid white
+  atom and polyhedron silhouettes.
+- Use elliptic SVG contact arcs with batched clipping. Reuse opaque occlusion
+  masks when ordering transparent faces and edges.
+- Correct the depth of widened hatches and edges over atoms in the OpenGL
+  engraving view at grazing angles.
+- Include a standalone SVG and PNG preview for the supplied K6Ta10.8O30 scene.
+
+See [RELEASE_NOTES_0.3.2.md](RELEASE_NOTES_0.3.2.md) for the full release notes.
+
 ## 0.3.1
 
 Changes since the published 0.3.0 release.

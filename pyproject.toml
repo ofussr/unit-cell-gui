@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "unit-cell-gui"
-version = "0.3.1"
+version = "0.3.2"
 
 description = "PySide6/OpenGL crystal-structure widget with a Rust and GLSL rendering engine"
 readme = "README.md"
@@ -19,7 +19,7 @@ dependencies = [
     "PySide6-Essentials>=6.8,<7",
 ]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 3 - Alpha",
     "Environment :: X11 Applications :: Qt",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -44,8 +44,10 @@ include = [
     { path = "CITATION.cff", format = "sdist" },
     { path = "RELEASE_NOTES_0.2.5.md", format = "sdist" },
     { path = "RELEASE_NOTES_0.3.1.md", format = "sdist" },
+    { path = "RELEASE_NOTES_0.3.2.md", format = "sdist" },
     { path = "docs/**/*", format = "sdist" },
     { path = "examples/*.py", format = "sdist" },
+    { path = "examples/k6ta10.8o30-scene.json", format = "sdist" },
     { path = "tests/*.py", format = "sdist" },
     { path = "tests/hatching_k2_diagnostic.json", format = "sdist" },
     { path = "build.py", format = "sdist" },

@@ -88,6 +88,10 @@ fn read_bounds(low: &[u8], high: &[u8]) -> PyResult<Vec<Bounds>> {
 }
 
 impl SpatialIndex {
+    pub(crate) fn from_boxes(boxes: impl IntoIterator<Item = (P3, P3)>) -> Self {
+        Self::from_bounds(boxes.into_iter().map(|(low, high)| Bounds { low, high }).collect())
+    }
+
     fn from_bounds(items: Vec<Bounds>) -> Self {
         let mut order: Vec<_> = (0..items.len()).collect();
         let mut index = Self {
@@ -229,7 +233,7 @@ impl SpatialIndex {
         Ok(())
     }
 
-    fn query(&mut self, low: P3, high: P3) -> Vec<usize> {
+    pub(crate) fn query(&mut self, low: P3, high: P3) -> Vec<usize> {
         let mut hits = Vec::new();
         self.last_visited = 0;
         if !self.nodes.is_empty() {

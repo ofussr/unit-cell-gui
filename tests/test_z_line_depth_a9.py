@@ -17,6 +17,70 @@ def test_ink_settings_defaults_and_validation():
             with pytest.raises(ValueError): DisplayOptions(**{key:value})
 
 
+@pytest.mark.parametrize('hatch_backend', ['glsl', 'python'])
+@pytest.mark.parametrize('atom_backend', ['glsl', 'mesh'])
+def test_grazing_face_ink_cannot_advance_through_an_atom(hatch_backend, atom_backend, monkeypatch):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+    import shiboken6
+    from unit_cell_gui import Atom, AtomComponent, Polyhedron, Scene, UnitCellViewer
+
+    oxygen = AtomComponent('O', 'O', 'O', 1., '#efefef', .44)
+    potassium = AtomComponent('K', 'K', 'K', 1., '#999999', .25)
+
+    def scene(face_depth):
+        half_width = .005
+        corners = np.array([[-half_width, -.75, face_depth - .6],
+                            [half_width, -.75, face_depth + .6],
+                            [half_width, .75, face_depth + .6],
+                            [-half_width, .75, face_depth - .6]])
+        face = Polyhedron(corners.mean(axis=0) - [0., 0., .1], corners,
+                          ((0, 1, 2, 3),), 'K', 'K', (potassium,))
+        return Scene((Atom('O', 'O', (oxygen,)),), [[0., 0., 0.]], [], [], [],
+                     np.eye(3), (face,), 2.)
+
+    def pixels(view):
+        image = view.grabFramebuffer().convertToFormat(QImage.Format.Format_RGBA8888)
+        assert view.opengl_error is None and not image.isNull()
+        return np.frombuffer(image.bits(), np.uint8, count=image.sizeInBytes()).copy().reshape(
+            image.height(), image.width(), 4
+        )
+
+    monkeypatch.setenv('UNIT_CELL_GUI_HATCH_BACKEND', hatch_backend)
+    monkeypatch.setenv('UNIT_CELL_GUI_ATOM_BACKEND', atom_backend)
+    app = QApplication.instance() or QApplication([])
+    if app.platformName() in ('offscreen', 'minimal'):
+        pytest.skip('OpenGL display required')
+    view = UnitCellViewer()
+    try:
+        view.resize(640, 640)
+        view.set_scene(scene(-.8))
+        view.set_orientation(np.eye(3))
+        view.set_display_options(engraving=True, show_atoms=True, show_polyhedra=True,
+                                 show_bonds=False, show_basis=False, show_cell=False)
+        view.show()
+        app.processEvents()
+        if hatch_backend == 'glsl':
+            assert view._hatch_gpu_program and view.hatch_gpu_error is None
+
+        view.set_display_options(show_polyhedra=False)
+        atom_only = pixels(view)
+        view.set_display_options(show_polyhedra=True)
+        behind = pixels(view)
+        y, x = np.array(behind.shape[:2]) // 2
+        interior = np.s_[y - 25:y + 25, x - 25:x + 25, :3]
+        np.testing.assert_array_equal(behind[interior], atom_only[interior])
+        assert np.any(behind != atom_only)
+
+        view.set_scene(scene(1.3), reset_camera=False)
+        in_front = pixels(view)
+        assert np.any(in_front[interior] < atom_only[interior])
+    finally:
+        view.close()
+        shiboken6.delete(view)
+        app.processEvents()
+
+
 def real_scene(occluder=False):
     from test_z_hatching_a8 import cases,geometry
     from unit_cell_gui import Atom,AtomComponent,Polyhedron,Scene

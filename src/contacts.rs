@@ -1,5 +1,4 @@
-//! Clip the actual circle to convex face half-planes, then tessellate only
-//! accepted arcs at the original 160-segment angular resolution.
+//! Clip circles to finite faces for SVG arcs and the OpenGL line mesh.
 use super::{P3, read_f64};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use std::f64::consts::TAU;
@@ -28,28 +27,27 @@ struct Face<'a> {
     u: P3,
     v: P3,
     sign: f64,
-    grid: &'a [f64],
 }
 impl Face<'_> {
-    fn grid_point(&self, c: P3, r: f64, i: usize) -> P3 {
+    fn grid_point(&self, grid: &[f64], c: P3, r: f64, i: usize) -> P3 {
         let i = i % N;
-        point(c, self.u, self.v, r, self.grid[2 * i], self.grid[2 * i + 1])
+        point(c, self.u, self.v, r, grid[2 * i], grid[2 * i + 1])
     }
     fn angle_point(&self, c: P3, r: f64, t: f64) -> P3 {
         let (s, k) = t.sin_cos();
         point(c, self.u, self.v, r, k, s)
     }
-    fn arc(&self, out: &mut Vec<u8>, c: P3, r: f64, lo: f64, hi: f64) {
+    fn arc(&self, grid: &[f64], out: &mut Vec<u8>, c: P3, r: f64, lo: f64, hi: f64) {
         let step = TAU / N as f64;
         let mut previous = if lo == 0. {
-            self.grid_point(c, r, 0)
+            self.grid_point(grid, c, r, 0)
         } else {
             self.angle_point(c, r, lo)
         };
         let mut k = (lo / step).floor() as usize + 1;
         while k < N && (k as f64) * step < hi - 1e-12 {
             if (k as f64) * step > lo + 1e-12 {
-                let next = self.grid_point(c, r, k);
+                let next = self.grid_point(grid, c, r, k);
                 emit(out, previous);
                 emit(out, next);
                 previous = next;
@@ -57,14 +55,14 @@ impl Face<'_> {
             k += 1;
         }
         let end = if hi == TAU {
-            self.grid_point(c, r, 0)
+            self.grid_point(grid, c, r, 0)
         } else {
             self.angle_point(c, r, hi)
         };
         emit(out, previous);
         emit(out, end);
     }
-    fn circle(&self, out: &mut Vec<u8>, atom: P3, radius: f64, signed: f64) {
+    fn circle(&self, atom: P3, radius: f64, signed: f64, mut arc: impl FnMut(P3, f64, f64, f64)) {
         let square = radius * radius - signed * signed;
         if square <= 1e-12 {
             return;
@@ -93,10 +91,7 @@ impl Face<'_> {
             planes.push([a, b, d]);
         }
         if planes.is_empty() {
-            for i in 0..N {
-                emit(out, self.grid_point(c, r, i));
-                emit(out, self.grid_point(c, r, i + 1));
-            }
+            arc(c, r, 0., TAU);
             return;
         }
         cuts.sort_by(f64::total_cmp);
@@ -110,11 +105,11 @@ impl Face<'_> {
                     start = Some(w[0]);
                 }
             } else if let Some(lo) = start.take() {
-                self.arc(out, c, r, lo, w[0]);
+                arc(c, r, lo, w[0]);
             }
         }
         if let Some(lo) = start {
-            self.arc(out, c, r, lo, *cuts.last().unwrap());
+            arc(c, r, lo, *cuts.last().unwrap());
         }
     }
 }
@@ -127,23 +122,68 @@ pub fn contact_arcs<'py>(
     atoms: &[u8],
     grid: &[u8],
 ) -> PyResult<Bound<'py, PyBytes>> {
+    let grid = read_f64(grid)?;
+    if grid.len() != 2 * N || grid.iter().any(|x| !x.is_finite()) {
+        return Err(PyValueError::new_err("invalid contact grid"));
+    }
+    packed_contacts(
+        py,
+        polygon,
+        sides,
+        basis,
+        atoms,
+        |face, out, c, r, lo, hi| {
+            face.arc(&grid, out, c, r, lo, hi);
+        },
+    )
+}
+
+#[pyfunction]
+pub fn contact_curve_spans<'py>(
+    py: Python<'py>,
+    polygon: &[u8],
+    sides: &[u8],
+    basis: &[u8],
+    atoms: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    packed_contacts(
+        py,
+        polygon,
+        sides,
+        basis,
+        atoms,
+        |face, out, c, r, lo, hi| {
+            emit(out, c);
+            emit(out, face.u.map(|x| x * r));
+            emit(out, face.v.map(|x| x * r));
+            out.extend_from_slice(&lo.to_le_bytes());
+            out.extend_from_slice(&hi.to_le_bytes());
+        },
+    )
+}
+
+fn packed_contacts<'py>(
+    py: Python<'py>,
+    polygon: &[u8],
+    sides: &[u8],
+    basis: &[u8],
+    atoms: &[u8],
+    emit_arc: impl Fn(&Face<'_>, &mut Vec<u8>, P3, f64, f64, f64) + Sync,
+) -> PyResult<Bound<'py, PyBytes>> {
     let polygon = read_f64(polygon)?;
     let sides = read_f64(sides)?;
     let basis = read_f64(basis)?;
     let atoms = read_f64(atoms)?;
-    let grid = read_f64(grid)?;
     if polygon.len() < 9
         || polygon.len() % 3 != 0
         || sides.len() != polygon.len()
         || basis.len() != 9
         || atoms.len() % 5 != 0
-        || grid.len() != 2 * N
         || polygon
             .iter()
             .chain(&sides)
             .chain(&basis)
             .chain(&atoms)
-            .chain(&grid)
             .any(|x| !x.is_finite())
     {
         return Err(PyValueError::new_err("invalid contact geometry"));
@@ -167,12 +207,13 @@ pub fn contact_arcs<'py>(
         u: b[1],
         v: b[2],
         sign: if sign_test < 0. { -1. } else { 1. },
-        grid: &grid,
     };
     let out = py.detach(|| {
         let mut out = Vec::new();
         for a in atoms.chunks_exact(5) {
-            face.circle(&mut out, [a[0], a[1], a[2]], a[3], a[4]);
+            face.circle([a[0], a[1], a[2]], a[3], a[4], |c, r, lo, hi| {
+                emit_arc(&face, &mut out, c, r, lo, hi);
+            });
         }
         out
     });

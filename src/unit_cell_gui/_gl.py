@@ -8,6 +8,7 @@ import numpy as np
 from PySide6.QtGui import QOpenGLContext
 
 GL_ACTIVE_TEXTURE = 0x84e0
+GL_ALWAYS = 0x207
 GL_ARRAY_BUFFER = 0x8892
 GL_BLEND = 0xbe2
 GL_BLEND_DST_ALPHA = 0x80ca
@@ -35,11 +36,13 @@ GL_DRAW_FRAMEBUFFER = 0x8ca9
 GL_DRAW_FRAMEBUFFER_BINDING = 0x8ca6
 GL_DYNAMIC_DRAW = 0x88e8
 GL_ELEMENT_ARRAY_BUFFER = 0x8893
+GL_EQUAL = 0x202
 GL_EXTENSIONS = 0x1f03
 GL_FALSE = 0x0
 GL_FLOAT = 0x1406
 GL_FRAGMENT_SHADER = 0x8b30
 GL_FRAMEBUFFER = 0x8d40
+GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE = 0x8cd0
 GL_FRAMEBUFFER_COMPLETE = 0x8cd5
 GL_FRAMEBUFFER_SRGB = 0x8db9
 GL_FUNC_ADD = 0x8006
@@ -48,6 +51,7 @@ GL_GREATER = 0x204
 GL_INFO_LOG_LENGTH = 0x8b84
 GL_INT = 0x1404
 GL_INVALID_INDEX = 0xffffffff
+GL_KEEP = 0x1e00
 GL_LINES = 0x1
 GL_LINK_STATUS = 0x8b82
 GL_MAX_COLOR_TEXTURE_SAMPLES = 0x910e
@@ -59,6 +63,7 @@ GL_MAX_TEXTURE_SIZE = 0xd33
 GL_MULTISAMPLE = 0x809d
 GL_NEAREST = 0x2600
 GL_NO_ERROR = 0x0
+GL_NOTEQUAL = 0x205
 GL_NUM_EXTENSIONS = 0x821d
 GL_ONE = 0x1
 GL_ONE_MINUS_SRC_ALPHA = 0x303
@@ -70,6 +75,7 @@ GL_RED = 0x1903
 GL_RENDERBUFFER = 0x8d41
 GL_RENDERBUFFER_BINDING = 0x8ca7
 GL_RENDERBUFFER_SAMPLES = 0x8cab
+GL_REPLACE = 0x1e01
 GL_RGBA = 0x1908
 GL_RGBA16F = 0x881a
 GL_RGBA32F = 0x8814
@@ -79,6 +85,9 @@ GL_SAMPLE_ALPHA_TO_COVERAGE = 0x809e
 GL_SCISSOR_TEST = 0xc11
 GL_SRC_ALPHA = 0x302
 GL_STATIC_DRAW = 0x88e4
+GL_STENCIL_ATTACHMENT = 0x8d20
+GL_STENCIL_BUFFER_BIT = 0x400
+GL_STENCIL_TEST = 0xb90
 GL_TEXTURE0 = 0x84c0
 GL_TEXTURE_2D = 0xde1
 GL_TEXTURE_2D_MULTISAMPLE = 0x9100
@@ -160,6 +169,10 @@ _simple('glCheckFramebufferStatus', _U, _U)
 _simple('glDepthMask', None, _B)
 _simple('glClearColor', None, _F, _F, _F, _F)
 _simple('glClearDepth', None, _D)
+_simple('glClearStencil', None, _I)
+_simple('glStencilFunc', None, _U, _I, _U)
+_simple('glStencilMask', None, _U)
+_simple('glStencilOp', None, _U, _U, _U)
 _simple('glColorMask', None, _B, _B, _B, _B)
 _simple('glViewport', None, _I, _I, _I, _I)
 _simple('glUniform1i', None, _I, _I)
@@ -214,6 +227,11 @@ def _query(name, ty, prefix, values, count=1):
 
 def glGetIntegerv(pname):
     return _query('glGetIntegerv', _I, (_U,), (pname,), 4 if pname == GL_VIEWPORT else 1)
+
+
+def glGetFramebufferAttachmentParameteriv(target, attachment, pname):
+    return _query('glGetFramebufferAttachmentParameteriv', _I, (_U, _U, _U),
+                  (target, attachment, pname))
 
 
 def glGetBooleanv(pname):

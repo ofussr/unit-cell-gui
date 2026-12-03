@@ -25,15 +25,23 @@ def native_contact_backend():
         return None
     return contact_arcs
 
-def native_positions(frame, centres, radii, signed, kernel):
-    if not len(signed):
-        return np.empty((0,3), dtype=float)
+def _packed_face(frame):
     if not hasattr(frame, '_packed'):
         frame._packed = (_pack(frame.polygon), _pack(frame.side_normals),
                          _pack([frame.normal, frame.u, frame.v]))
-    result = kernel(*frame._packed, _pack(np.column_stack((centres, radii, signed))), _GRID)
-    return np.frombuffer(result, dtype='<f8').reshape(-1,3)
+    return frame._packed
 
+
+def native_positions(frame, centres, radii, signed, kernel):
+    if not len(signed):
+        return np.empty((0, 3), dtype=float)
+    result = kernel(*_packed_face(frame), _pack(np.column_stack((centres, radii, signed))), _GRID)
+    return np.frombuffer(result, dtype='<f8').reshape(-1, 3)
+
+
+def native_curves(frame, centres, radii, signed, kernel):
+    result = kernel(*_packed_face(frame), _pack(np.column_stack((centres, radii, signed))))
+    return np.frombuffer(result, dtype='<f8').reshape(-1, 11)
 
 
 class ContactAtoms:

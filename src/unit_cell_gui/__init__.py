@@ -8,7 +8,7 @@ from .hatching import (
     quadrilateral_hatch_line_count,
 )
 from .models import Atom, AtomComponent, DisplayOptions, Polyhedron, Scene, StyleOverrides
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 def __getattr__(name):
     if name in {"configure_qt_opengl", "preferred_surface_format"}:

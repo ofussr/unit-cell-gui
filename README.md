@@ -211,6 +211,16 @@ float32 rounding, with condition number below `1e6`. Supported transforms includ
 well-conditioned nonorthogonal matrices and reflections. Invalid input leaves
 the orientation unchanged.
 
+## SVG export
+
+`viewer.save_svg(path)` saves the current colour or engraving view as vector
+geometry. Colour exports use sorted transparency and approximate the sphere
+lighting with SVG gradients. Engraving exports have a transparent canvas
+with solid white atom and polyhedron silhouettes behind the ink.
+
+Run `python examples/svg_preview.py` from the extracted source tree with the
+matching wheel installed to compare SVG and PNG exports of K6Ta10.8O30.
+
 ## Transparency modes
 
 The default renderer sorts transparent faces and physical edges together and

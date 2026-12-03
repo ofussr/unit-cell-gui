@@ -4,6 +4,7 @@ mod frame;
 mod contacts;
 mod hatching;
 mod spatial;
+mod svg_visibility;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::cmp::Reverse;
@@ -430,11 +431,14 @@ fn _ucg_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<render::GlSubmission>()?;
     m.add_class::<hatching::HatchGeometry>()?;
     m.add_class::<spatial::SpatialIndex>()?;
+    m.add_class::<svg_visibility::SvgVisibility>()?;
+    m.add_function(wrap_pyfunction!(svg_visibility::svg_order, m)?)?;
     m.add_function(wrap_pyfunction!(hatching::hatch_divisions, m)?)?;
     m.add_class::<resources::GlResources>()?;
     m.add_class::<frame::GlFrame>()?;
     m.add_class::<frame::GlIndexedBlend>()?;
     m.add_function(wrap_pyfunction!(sort_packed, m)?)?;
     m.add_function(wrap_pyfunction!(contacts::contact_arcs, m)?)?;
+    m.add_function(wrap_pyfunction!(contacts::contact_curve_spans, m)?)?;
     Ok(())
 }
